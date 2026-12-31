@@ -1,0 +1,884 @@
+// PPL Management System - PostgreSQL schema.
+// Conventions: UUID keys, TIMESTAMPTZ, NUMERIC money, snake_case names.
+// created_by / updated_by hold a user id without a foreign key (they are audit
+// stamps and must survive any later clean-up). Business actors do have one.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PplStatus {
+  DRAFT
+  IN_APPROVAL
+  REVISION_REQUIRED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum VersionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum FieldSection {
+  HEADER
+  DETAIL
+  SCHEDULE
+}
+
+enum FieldType {
+  TEXT
+  TEXTAREA
+  NUMBER
+  CURRENCY
+  PERCENT
+  DATE
+  MONTH
+  SELECT
+  BOOLEAN
+  URL
+  FORMULA
+}
+
+enum FieldSemantic {
+  NONE
+  AMOUNT
+  MONTHLY_COST
+  TARGET_SALES
+  AVG_SALES
+}
+
+enum ApproverSource {
+  PIC_MANAGER
+  MAPPING
+  USER
+}
+
+enum VacantPolicy {
+  SKIP
+  BLOCK
+}
+
+enum InstanceStatus {
+  RUNNING
+  APPROVED
+  REJECTED
+  REVISION
+  CANCELLED
+}
+
+enum StepStatus {
+  WAITING
+  PENDING
+  APPROVED
+  REJECTED
+  REVISION
+  SKIPPED
+  CANCELLED
+}
+
+enum Decision {
+  APPROVED
+  REJECTED
+  REVISION
+}
+
+enum FileStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  EXPIRED
+  DELETED
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  ERROR
+}
+
+enum Channel {
+  MT
+  GT
+}
+
+enum TaxEntity {
+  BADAN
+  ORANG_PRIBADI
+}
+
+enum EmailStatus {
+  NONE
+  PENDING
+  SENT
+  FAILED
+}
+
+// ---------- Identity ----------
+
+model User {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username           String    @unique @db.VarChar(60)
+  fullName           String    @map("full_name") @db.VarChar(150)
+  email              String?   @unique @db.VarChar(254)
+  /// Null until an administrator sets a password; such a user cannot sign in.
+  passwordHash       String?   @map("password_hash") @db.VarChar(100)
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  isActive           Boolean   @default(true) @map("is_active")
+  failedLogins       Int       @default(0) @map("failed_logins")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy          String?   @map("created_by") @db.Uuid
+  updatedBy          String?   @map("updated_by") @db.Uuid
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  roles            UserRole[]
+  refreshTokens    RefreshToken[]
+  managedAreas     PicArea[]              @relation("AreaManager")
+  supervisedAreas  PicArea[]              @relation("AreaSupervisor")
+  approverMappings PplApproverMapping[]
+  workflowSteps    PplWorkflowStep[]
+  instanceSteps    PplWorkflowInstanceStep[]
+  approvals        PplApproval[]
+  requests         PplHeader[]
+  revisions        PplRevision[]
+  files            FileObject[]
+  notifications    PplNotification[]
+  auditLogs        AuditLog[]
+
+  @@index([fullName])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique @db.VarChar(50)
+  name        String   @db.VarChar(100)
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy   String?  @map("created_by") @db.Uuid
+  updatedBy   String?  @map("updated_by") @db.Uuid
+
+  users            UserRole[]
+  permissions      RolePermission[]
+  workflowSteps    PplWorkflowStep[]
+  instanceSteps    PplWorkflowInstanceStep[]
+  approverMappings PplApproverMapping[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique @db.VarChar(80)
+  description String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy    String?  @map("created_by") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  /// All tokens rotated from one sign-in share a family; reuse revokes the family.
+  familyId  String    @map("family_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  ip        String?   @db.VarChar(64)
+  userAgent String?   @map("user_agent") @db.VarChar(300)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ---------- Master data ----------
+
+model Zone {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique @db.VarChar(50)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  regions  Region[]
+  mappings PplApproverMapping[]
+
+  @@map("zones")
+}
+
+model Region {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique @db.VarChar(100)
+  zoneId    String   @map("zone_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  zone     Zone                 @relation(fields: [zoneId], references: [id])
+  cities   City[]
+  mappings PplApproverMapping[]
+
+  @@index([zoneId])
+  @@map("regions")
+}
+
+model City {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique @db.VarChar(100)
+  regionId  String   @map("region_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  region   Region               @relation(fields: [regionId], references: [id])
+  picArea  PicArea?
+  outlets  Outlet[]
+  headers  PplHeader[]
+  details  PplDetail[]
+  mappings PplApproverMapping[]
+
+  @@index([regionId])
+  @@map("cities")
+}
+
+/// Who covers a city: the ASM (manager) and the ASS (supervisor). Null = vacant.
+model PicArea {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  cityId       String   @unique @map("city_id") @db.Uuid
+  managerId    String?  @map("manager_id") @db.Uuid
+  supervisorId String?  @map("supervisor_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy    String?  @map("created_by") @db.Uuid
+  updatedBy    String?  @map("updated_by") @db.Uuid
+
+  city       City  @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  manager    User? @relation("AreaManager", fields: [managerId], references: [id])
+  supervisor User? @relation("AreaSupervisor", fields: [supervisorId], references: [id])
+
+  @@index([managerId])
+  @@index([supervisorId])
+  @@map("pic_areas")
+}
+
+model Outlet {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String     @unique @db.VarChar(50)
+  name      String     @db.VarChar(200)
+  cityId    String     @map("city_id") @db.Uuid
+  channel   Channel?
+  address   String?
+  picName   String?    @map("pic_name") @db.VarChar(150)
+  picPhone  String?    @map("pic_phone") @db.VarChar(50)
+  taxEntity TaxEntity? @map("tax_entity")
+  isPkp     Boolean?   @map("is_pkp")
+  isActive  Boolean    @default(true) @map("is_active")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?    @map("created_by") @db.Uuid
+  updatedBy String?    @map("updated_by") @db.Uuid
+  deletedAt DateTime?  @map("deleted_at") @db.Timestamptz(3)
+
+  city    City        @relation(fields: [cityId], references: [id])
+  details PplDetail[]
+
+  @@index([cityId])
+  @@index([name])
+  @@map("outlets")
+}
+
+model Brand {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String    @unique @db.VarChar(30)
+  name      String    @db.VarChar(100)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  details PplDetail[]
+  budgets PplBudget[]
+
+  @@map("brands")
+}
+
+/// Reference rates from the "List Objek Pajak" sheet. Text because one rate is an expression.
+model TaxObject {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  category    String   @db.VarChar(100)
+  name        String   @db.VarChar(150)
+  ppn         Decimal? @db.Decimal(7, 4)
+  badanPph23  Decimal? @map("badan_pph23") @db.Decimal(7, 4)
+  badanPph42  Decimal? @map("badan_pph4_2") @db.Decimal(7, 4)
+  opPph17     String?  @map("op_pph17") @db.VarChar(50)
+  opPph42     Decimal? @map("op_pph4_2") @db.Decimal(7, 4)
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy   String?  @map("created_by") @db.Uuid
+  updatedBy   String?  @map("updated_by") @db.Uuid
+
+  headers PplHeader[]
+
+  @@unique([category, name])
+  @@map("tax_objects")
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  @@map("system_settings")
+}
+
+// ---------- PPL configuration ----------
+
+model PplType {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Used in the S3 object key, e.g. RAFAKSI.
+  code          String    @unique @db.VarChar(30)
+  /// Used in the PPL number, e.g. RAF in ORE-RAF-000001.
+  numberCode    String    @unique @map("number_code") @db.VarChar(12)
+  name          String    @db.VarChar(100)
+  description   String?
+  vatApplicable Boolean   @default(false) @map("vat_applicable")
+  isActive      Boolean   @default(true) @map("is_active")
+  sortOrder     Int       @default(0) @map("sort_order")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy     String?   @map("created_by") @db.Uuid
+  updatedBy     String?   @map("updated_by") @db.Uuid
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  templates PplTemplate[]
+  workflow  PplWorkflow?
+  sequence  PplNumberSequence?
+  headers   PplHeader[]
+  mappings  PplApproverMapping[]
+
+  @@map("ppl_types")
+}
+
+/// A versioned form definition. Published versions never change; a PPL keeps the version it used.
+model PplTemplate {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplTypeId           String        @map("ppl_type_id") @db.Uuid
+  version             Int
+  name                String        @db.VarChar(150)
+  status              VersionStatus @default(DRAFT)
+  sections            Json          @default("{}")
+  requiredAttachments Json          @default("[]") @map("required_attachments")
+  claimTerms          Json          @default("[]") @map("claim_terms")
+  publishedAt         DateTime?     @map("published_at") @db.Timestamptz(3)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy           String?       @map("created_by") @db.Uuid
+  updatedBy           String?       @map("updated_by") @db.Uuid
+
+  pplType PplType            @relation(fields: [pplTypeId], references: [id])
+  fields  PplTemplateField[]
+  headers PplHeader[]
+
+  @@unique([pplTypeId, version])
+  @@map("ppl_templates")
+}
+
+model PplTemplateField {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  templateId String        @map("template_id") @db.Uuid
+  section    FieldSection
+  key        String        @db.VarChar(41)
+  label      String        @db.VarChar(150)
+  type       FieldType
+  required   Boolean       @default(false)
+  options    Json?
+  formula    String?       @db.VarChar(500)
+  format     String?       @db.VarChar(20)
+  semantic   FieldSemantic @default(NONE)
+  helpText   String?       @map("help_text") @db.VarChar(500)
+  min        Decimal?      @db.Decimal(20, 4)
+  max        Decimal?      @db.Decimal(20, 4)
+  sortOrder  Int           @map("sort_order")
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy  String?       @map("created_by") @db.Uuid
+  updatedBy  String?       @map("updated_by") @db.Uuid
+
+  template PplTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, section, key])
+  @@map("ppl_template_fields")
+}
+
+model PplWorkflow {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplTypeId String   @unique @map("ppl_type_id") @db.Uuid
+  name      String   @db.VarChar(150)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  pplType  PplType              @relation(fields: [pplTypeId], references: [id])
+  versions PplWorkflowVersion[]
+
+  @@map("ppl_workflows")
+}
+
+model PplWorkflowVersion {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workflowId  String        @map("workflow_id") @db.Uuid
+  version     Int
+  status      VersionStatus @default(DRAFT)
+  publishedAt DateTime?     @map("published_at") @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy   String?       @map("created_by") @db.Uuid
+  updatedBy   String?       @map("updated_by") @db.Uuid
+
+  workflow  PplWorkflow           @relation(fields: [workflowId], references: [id])
+  steps     PplWorkflowStep[]
+  instances PplWorkflowInstance[]
+
+  @@unique([workflowId, version])
+  @@map("ppl_workflow_versions")
+}
+
+model PplWorkflowStep {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId      String         @map("version_id") @db.Uuid
+  sequence       Int
+  name           String         @db.VarChar(100)
+  roleId         String         @map("role_id") @db.Uuid
+  approverSource ApproverSource @map("approver_source")
+  userId         String?        @map("user_id") @db.Uuid
+  vacantPolicy   VacantPolicy   @default(BLOCK) @map("vacant_policy")
+  /// The step applies only when the PPL total reaches this amount.
+  minAmount      Decimal?       @map("min_amount") @db.Decimal(18, 2)
+  slaHours       Int            @default(48) @map("sla_hours")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy      String?        @map("created_by") @db.Uuid
+  updatedBy      String?        @map("updated_by") @db.Uuid
+
+  version       PplWorkflowVersion        @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  role          Role                      @relation(fields: [roleId], references: [id])
+  user          User?                     @relation(fields: [userId], references: [id])
+  instanceSteps PplWorkflowInstanceStep[]
+
+  @@unique([versionId, sequence])
+  @@index([roleId])
+  @@index([userId])
+  @@map("ppl_workflow_steps")
+}
+
+/// Role -> user, optionally narrowed to a type, city, region or zone. The most specific row wins.
+model PplApproverMapping {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  zoneId    String?  @map("zone_id") @db.Uuid
+  regionId  String?  @map("region_id") @db.Uuid
+  cityId    String?  @map("city_id") @db.Uuid
+  pplTypeId String?  @map("ppl_type_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?  @map("created_by") @db.Uuid
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  role    Role     @relation(fields: [roleId], references: [id])
+  user    User     @relation(fields: [userId], references: [id])
+  zone    Zone?    @relation(fields: [zoneId], references: [id])
+  region  Region?  @relation(fields: [regionId], references: [id])
+  city    City?    @relation(fields: [cityId], references: [id])
+  pplType PplType? @relation(fields: [pplTypeId], references: [id])
+
+  @@index([roleId])
+  @@index([userId])
+  @@map("ppl_approver_mappings")
+}
+
+model PplNumberSequence {
+  pplTypeId String   @id @map("ppl_type_id") @db.Uuid
+  prefix    String   @default("ORE") @db.VarChar(20)
+  lastValue Int      @default(0) @map("last_value")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  pplType PplType @relation(fields: [pplTypeId], references: [id])
+
+  @@map("ppl_number_sequences")
+}
+
+// ---------- PPL transactions ----------
+
+model PplHeader {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplNumber     String    @unique @map("ppl_number") @db.VarChar(50)
+  pplTypeId     String    @map("ppl_type_id") @db.Uuid
+  templateId    String    @map("template_id") @db.Uuid
+  status        PplStatus @default(DRAFT)
+  revisionNo    Int       @default(0) @map("revision_no")
+  title         String    @db.VarChar(200)
+  cityId        String    @map("city_id") @db.Uuid
+  requesterId   String    @map("requester_id") @db.Uuid
+  background    String?
+  purpose       String?
+  notes         String?
+  periodStart   DateTime? @map("period_start") @db.Date
+  periodEnd     DateTime? @map("period_end") @db.Date
+  taxObjectId   String?   @map("tax_object_id") @db.Uuid
+  /// The PPL that this one renews.
+  previousPplId String?   @map("previous_ppl_id") @db.Uuid
+  headerData    Json      @default("{}") @map("header_data")
+  vatRate       Decimal   @default(0) @map("vat_rate") @db.Decimal(7, 4)
+  amount        Decimal   @default(0) @db.Decimal(18, 2)
+  vatAmount     Decimal   @default(0) @map("vat_amount") @db.Decimal(18, 2)
+  totalAmount   Decimal   @default(0) @map("total_amount") @db.Decimal(18, 2)
+  targetSales   Decimal?  @map("target_sales") @db.Decimal(18, 2)
+  avgSales      Decimal?  @map("avg_sales") @db.Decimal(18, 2)
+  costRatio     Decimal?  @map("cost_ratio") @db.Decimal(18, 6)
+  hoRemarks     String?   @map("ho_remarks")
+  cancelReason  String?   @map("cancel_reason")
+  submittedAt   DateTime? @map("submitted_at") @db.Timestamptz(3)
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz(3)
+  /// Optimistic lock: every write increments it.
+  lockVersion   Int       @default(0) @map("lock_version")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy     String?   @map("created_by") @db.Uuid
+  updatedBy     String?   @map("updated_by") @db.Uuid
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  pplType     PplType               @relation(fields: [pplTypeId], references: [id])
+  template    PplTemplate           @relation(fields: [templateId], references: [id])
+  city        City                  @relation(fields: [cityId], references: [id])
+  requester   User                  @relation(fields: [requesterId], references: [id])
+  taxObject   TaxObject?            @relation(fields: [taxObjectId], references: [id])
+  previousPpl PplHeader?            @relation("Renewal", fields: [previousPplId], references: [id])
+  renewals    PplHeader[]           @relation("Renewal")
+  details     PplDetail[]
+  budgets     PplBudget[]
+  revisions   PplRevision[]
+  instances   PplWorkflowInstance[]
+  approvals   PplApproval[]
+  attachments PplAttachment[]
+  files       FileObject[]
+  notifications PplNotification[]
+
+  @@index([status, createdAt])
+  @@index([requesterId])
+  @@index([cityId])
+  @@index([pplTypeId])
+  @@index([createdAt])
+  @@index([previousPplId])
+  @@index([templateId])
+  @@map("ppl_headers")
+}
+
+model PplDetail {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId      String       @map("ppl_id") @db.Uuid
+  section    FieldSection @default(DETAIL)
+  lineNo     Int          @map("line_no")
+  cityId     String?      @map("city_id") @db.Uuid
+  outletId   String?      @map("outlet_id") @db.Uuid
+  /// Free text for an outlet that is not in the master yet (New Outlet Opening).
+  outletName String?      @map("outlet_name") @db.VarChar(200)
+  brandId    String?      @map("brand_id") @db.Uuid
+  amount     Decimal      @default(0) @db.Decimal(18, 2)
+  data       Json         @default("{}")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy  String?      @map("created_by") @db.Uuid
+  updatedBy  String?      @map("updated_by") @db.Uuid
+
+  ppl    PplHeader @relation(fields: [pplId], references: [id], onDelete: Cascade)
+  city   City?     @relation(fields: [cityId], references: [id])
+  outlet Outlet?   @relation(fields: [outletId], references: [id])
+  brand  Brand?    @relation(fields: [brandId], references: [id])
+
+  @@unique([pplId, section, lineNo])
+  @@index([outletId])
+  @@index([brandId])
+  @@index([cityId])
+  @@map("ppl_details")
+}
+
+/// Budget per brand, derived from the details, with the realised cost entered after approval.
+model PplBudget {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId          String   @map("ppl_id") @db.Uuid
+  brandId        String?  @map("brand_id") @db.Uuid
+  plannedAmount  Decimal  @map("planned_amount") @db.Decimal(18, 2)
+  vatAmount      Decimal  @default(0) @map("vat_amount") @db.Decimal(18, 2)
+  totalAmount    Decimal  @map("total_amount") @db.Decimal(18, 2)
+  targetSales    Decimal? @map("target_sales") @db.Decimal(18, 2)
+  approvedAmount Decimal? @map("approved_amount") @db.Decimal(18, 2)
+  actualAmount   Decimal? @map("actual_amount") @db.Decimal(18, 2)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy      String?  @map("created_by") @db.Uuid
+  updatedBy      String?  @map("updated_by") @db.Uuid
+
+  ppl   PplHeader @relation(fields: [pplId], references: [id], onDelete: Cascade)
+  brand Brand?    @relation(fields: [brandId], references: [id])
+
+  @@index([pplId])
+  @@index([brandId])
+  @@map("ppl_budgets")
+}
+
+model PplRevision {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId       String   @map("ppl_id") @db.Uuid
+  revisionNo  Int      @map("revision_no")
+  /// The complete request as it was submitted.
+  snapshot    Json
+  submittedBy String   @map("submitted_by") @db.Uuid
+  submittedAt DateTime @default(now()) @map("submitted_at") @db.Timestamptz(3)
+
+  ppl  PplHeader @relation(fields: [pplId], references: [id])
+  user User      @relation(fields: [submittedBy], references: [id])
+
+  @@unique([pplId, revisionNo])
+  @@index([submittedBy])
+  @@map("ppl_revisions")
+}
+
+model PplWorkflowInstance {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId       String         @map("ppl_id") @db.Uuid
+  versionId   String         @map("version_id") @db.Uuid
+  revisionNo  Int            @map("revision_no")
+  status      InstanceStatus @default(RUNNING)
+  startedAt   DateTime       @default(now()) @map("started_at") @db.Timestamptz(3)
+  completedAt DateTime?      @map("completed_at") @db.Timestamptz(3)
+  createdBy   String?        @map("created_by") @db.Uuid
+
+  ppl     PplHeader                 @relation(fields: [pplId], references: [id])
+  version PplWorkflowVersion        @relation(fields: [versionId], references: [id])
+  steps   PplWorkflowInstanceStep[]
+
+  @@unique([pplId, revisionNo])
+  @@index([versionId])
+  @@map("ppl_workflow_instances")
+}
+
+model PplWorkflowInstanceStep {
+  id             String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  instanceId     String     @map("instance_id") @db.Uuid
+  stepId         String     @map("step_id") @db.Uuid
+  sequence       Int
+  name           String     @db.VarChar(100)
+  roleId         String     @map("role_id") @db.Uuid
+  approverId     String?    @map("approver_id") @db.Uuid
+  status         StepStatus @default(WAITING)
+  skipReason     String?    @map("skip_reason") @db.VarChar(200)
+  slaHours       Int        @map("sla_hours")
+  activatedAt    DateTime?  @map("activated_at") @db.Timestamptz(3)
+  dueAt          DateTime?  @map("due_at") @db.Timestamptz(3)
+  actedAt        DateTime?  @map("acted_at") @db.Timestamptz(3)
+  lastReminderAt DateTime?  @map("last_reminder_at") @db.Timestamptz(3)
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  instance  PplWorkflowInstance @relation(fields: [instanceId], references: [id])
+  step      PplWorkflowStep     @relation(fields: [stepId], references: [id])
+  role      Role                @relation(fields: [roleId], references: [id])
+  approver  User?               @relation(fields: [approverId], references: [id])
+  approvals PplApproval[]
+
+  @@unique([instanceId, sequence])
+  @@index([approverId, status])
+  @@index([status, dueAt])
+  @@index([stepId])
+  @@index([roleId])
+  @@map("ppl_workflow_instance_steps")
+}
+
+/// Append-only decisions. A database trigger refuses UPDATE and DELETE.
+model PplApproval {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId          String   @map("ppl_id") @db.Uuid
+  instanceStepId String   @map("instance_step_id") @db.Uuid
+  approverId     String   @map("approver_id") @db.Uuid
+  revisionNo     Int      @map("revision_no")
+  decision       Decision
+  comment        String?
+  ip             String?  @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  ppl          PplHeader               @relation(fields: [pplId], references: [id])
+  instanceStep PplWorkflowInstanceStep @relation(fields: [instanceStepId], references: [id])
+  approver     User                    @relation(fields: [approverId], references: [id])
+
+  @@index([pplId])
+  @@index([approverId])
+  @@index([instanceStepId])
+  @@map("ppl_approvals")
+}
+
+// ---------- Files ----------
+
+/// Metadata only. The bytes are in Amazon S3 under bucket + object_key.
+model FileObject {
+  id               String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId            String     @map("ppl_id") @db.Uuid
+  bucket           String     @db.VarChar(63)
+  objectKey        String     @unique @map("object_key") @db.VarChar(1024)
+  s3VersionId      String?    @map("s3_version_id") @db.VarChar(1024)
+  originalFilename String     @map("original_filename") @db.VarChar(255)
+  mimeType         String     @map("mime_type") @db.VarChar(150)
+  sizeBytes        BigInt     @map("size_bytes")
+  sha256           String     @db.Char(64)
+  status           FileStatus @default(PENDING)
+  scanStatus       ScanStatus @default(PENDING) @map("scan_status")
+  scanDetail       String?    @map("scan_detail") @db.VarChar(300)
+  scannedAt        DateTime?  @map("scanned_at") @db.Timestamptz(3)
+  /// Set while a multipart upload is open.
+  uploadId         String?    @map("upload_id") @db.VarChar(1024)
+  category         String     @db.VarChar(50)
+  replacesId       String?    @map("replaces_attachment_id") @db.Uuid
+  uploadedBy       String     @map("uploaded_by") @db.Uuid
+  expiresAt        DateTime   @map("expires_at") @db.Timestamptz(3)
+  uploadedAt       DateTime?  @map("uploaded_at") @db.Timestamptz(3)
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?  @map("deleted_at") @db.Timestamptz(3)
+
+  ppl        PplHeader      @relation(fields: [pplId], references: [id])
+  uploader   User           @relation(fields: [uploadedBy], references: [id])
+  attachment PplAttachment?
+
+  @@index([status, expiresAt])
+  @@index([scanStatus])
+  @@index([pplId])
+  @@index([uploadedBy])
+  @@map("file_objects")
+}
+
+/// One row per document version. group_id joins the versions of one document.
+/// A database trigger refuses changes once locked_at is set.
+model PplAttachment {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pplId     String    @map("ppl_id") @db.Uuid
+  fileId    String    @unique @map("file_id") @db.Uuid
+  category  String    @db.VarChar(50)
+  groupId   String    @map("group_id") @db.Uuid
+  version   Int       @default(1)
+  isCurrent Boolean   @default(true) @map("is_current")
+  lockedAt  DateTime? @map("locked_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  ppl  PplHeader  @relation(fields: [pplId], references: [id])
+  file FileObject @relation(fields: [fileId], references: [id])
+
+  @@unique([groupId, version])
+  @@index([pplId, isCurrent])
+  @@map("ppl_attachments")
+}
+
+// ---------- Notifications and audit ----------
+
+model PplNotification {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  pplId         String?     @map("ppl_id") @db.Uuid
+  type          String      @db.VarChar(40)
+  title         String      @db.VarChar(200)
+  body          String
+  readAt        DateTime?   @map("read_at") @db.Timestamptz(3)
+  emailStatus   EmailStatus @default(NONE) @map("email_status")
+  emailAttempts Int         @default(0) @map("email_attempts")
+  emailError    String?     @map("email_error") @db.VarChar(500)
+  emailSentAt   DateTime?   @map("email_sent_at") @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User       @relation(fields: [userId], references: [id])
+  ppl  PplHeader? @relation(fields: [pplId], references: [id])
+
+  @@index([userId, readAt, createdAt])
+  @@index([emailStatus, createdAt])
+  @@index([pplId])
+  @@map("ppl_notifications")
+}
+
+/// Append-only. A database trigger refuses UPDATE and DELETE.
+model AuditLog {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  action    String   @db.VarChar(60)
+  entity    String   @db.VarChar(50)
+  entityId  String?  @map("entity_id") @db.VarChar(50)
+  detail    Json?
+  ip        String?  @db.VarChar(64)
+  userAgent String?  @map("user_agent") @db.VarChar(300)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

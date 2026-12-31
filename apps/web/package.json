@@ -1,0 +1,30 @@
+{
+  "name": "@ppl/web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "dev": "next dev -p 3100", "build": "next build", "start": "next start -p 3100", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@hookform/resolvers": "^5.2.1",
+    "@ppl/shared": "1.0.0",
+    "@tanstack/react-query": "^5.87.4",
+    "@tanstack/react-table": "^8.21.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.544.0",
+    "next": "^16.0.0",
+    "radix-ui": "^1.4.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-hook-form": "^7.62.0",
+    "recharts": "^3.2.1",
+    "sonner": "^2.0.7",
+    "tailwind-merge": "^3.3.1",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.13",
+    "@types/react": "^19.1.13",
+    "@types/react-dom": "^19.1.9",
+    "tailwindcss": "^4.1.13"
+  }
+}

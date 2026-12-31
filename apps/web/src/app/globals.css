@@ -1,0 +1,19 @@
+@import "tailwindcss";
+:root {
+  --background: #f6f7f9; --foreground: #191919; --card: #ffffff; --muted: #eef0f3; --muted-foreground: #5b6270; --border: #dde1e7; --input: #c5cbd4;
+  --primary: #1757ac; --primary-foreground: #ffffff; --destructive: #b42526; --ring: #257de0; --sidebar: #10233f; --radius: 0.5rem;
+  --series-1: #257de0; --series-2: #f47230; --grid: #e7e7e7; --axis: #c2c2c2; --ink-2: #666666;
+}
+@theme inline {
+  --color-background: var(--background); --color-foreground: var(--foreground); --color-card: var(--card); --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border); --color-input: var(--input); --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground); --color-destructive: var(--destructive); --color-ring: var(--ring); --color-sidebar: var(--sidebar);
+  --radius-md: calc(var(--radius) - 2px); --radius-lg: var(--radius);
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground font-sans text-sm antialiased; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+  h1 { @apply text-xl font-semibold; }
+  h2 { @apply text-base font-semibold; }
+}

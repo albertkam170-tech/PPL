@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.next/
+.local/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+*.xlsx
+.terraform/
+*.tfstate*
+terraform.tfvars

@@ -1,0 +1,14 @@
+# Development only: PostgreSQL (and optionally ClamAV) for machines with Docker.
+#   docker compose up -d db
+#   docker compose --profile clamav up -d      then MALWARE_SCANNER=clamav in apps/api/.env
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: ppl, POSTGRES_PASSWORD: ppl_dev_password, POSTGRES_DB: ppl }
+    ports: ["127.0.0.1:5434:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
+    ports: ["127.0.0.1:3310:3310"]
+volumes: { db: {} }

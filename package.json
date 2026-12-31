@@ -1,0 +1,31 @@
+{
+  "name": "ppl-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build:shared": "npm run build -w @ppl/shared",
+    "build": "npm run build:shared && npm run build -w @ppl/api && npm run build -w @ppl/web",
+    "typecheck": "npm run build:shared && npm run typecheck -w @ppl/api && npm run typecheck -w @ppl/web",
+    "dev:db": "node scripts/dev-db.mjs start",
+    "dev:db:stop": "node scripts/dev-db.mjs stop",
+    "dev:s3": "node scripts/dev-s3.mjs",
+    "dev:api": "npm run dev -w @ppl/api",
+    "dev:web": "npm run dev -w @ppl/web",
+    "db:migrate": "npm run db:deploy -w @ppl/api",
+    "db:seed": "npm run db:seed -w @ppl/api",
+    "import:master": "npm run import:master -w @ppl/api --",
+    "docs:erd": "node scripts/erd.mjs",
+    "docs:api": "npm run build:shared && npm run build -w @ppl/api && npm run openapi -w @ppl/api",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test": "npm run test -w @ppl/shared && npm run test -w @ppl/api"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "playwright-core": "^1.55.0",
+    "s3rver": "^3.7.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": { "node": ">=22" }
+}
